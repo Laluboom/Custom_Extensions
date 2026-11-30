@@ -14,7 +14,7 @@ worked for the one case it exists for. Five reviews walked past it. Details in t
 
 ---
 
-### 1. [BUG] `Ctrl_Click_New_Tab` opens the new tab *and* navigates the current one — it never cancels the original click
+### 1. `[DONE 2026-11-30]` `Ctrl_Click_New_Tab` opens the new tab *and* navigates the current one — it never cancels the original click
 
 This is the extension's entire purpose and it is half-broken on every site (`manifest.json:8` is
 `<all_urls>`). Read `Ctrl_Click_New_Tab/content.js:60-78`:

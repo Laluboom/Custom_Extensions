@@ -58,7 +58,8 @@
   }
 
   function openInNewTab(url) {
-    const popup = window.open(url, "_blank", "noopener,noreferrer");
+    const popup = window.open(url, "_blank");
+    if (popup) popup.opener = null;
     return Boolean(popup);
   }
 
