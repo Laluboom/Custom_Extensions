@@ -1,86 +1,72 @@
-# Custom_Extensions — daily review, 2026-11-09
+# Custom_Extensions — 2026-11-30
 
-## What I looked at
+Read all seven JS files end to end this time, plus all five manifests, the README and the previous
+review's notes. `node --check` passes on all seven. `mindvideo.ai` answered 200 on both `/` and
+`/text-to-video/`. `goku.sx` timed out at 12 seconds with zero bytes.
 
-All 16 tracked files: every `manifest.json`, all 7 JS files, the README, the previous `todo.md`
-and `.gitignore`. Read the full source of `Auto_Scroll_shorts/content.js` (312 lines) and
-`playback_speed_controller/content.js` (359 lines) rather than skimming, and diffed the two
-waitlist copies against each other line by line. Ran `node --check` on all 7 JS files — all pass.
+**Last cycle's #1 is genuinely done.** `0f3f633` fixed the Chrome waitlist click-trap — I verified
+both halves in the file: `pointer-events: none` is on the base rule at
+`Waitlist_Display_Chrome/content.js:42`, and the `display = "none"` timeout is live at `:134-136`.
+The `WAIT_REGEX` comment half of that task wasn't done, and still can't be from here.
 
-No browser render: these are unpacked extensions with no dev server to point Chrome at. What I
-did instead was check the two hosts they depend on over HTTP, and scan the served `mindvideo.ai`
-HTML for the queue wording the scraper is built around.
+## The thing that displaces everything else
 
-## What I found
+`Ctrl_Click_New_Tab` has never worked for the one case it exists for, and five reviews walked past
+it. The whole extension is 82 lines; the bug is in three of them.
 
-**Last cycle's headline item is done.** `8f538dd` fixed the README — the Firefox install path
-(which pointed at a folder renamed in `e495b44`), the phantom fifth "Remove Sponsors" extension,
-the contradictory second TODO block, and the two controls documented nowhere (`Ctrl+Shift+Y`, and
-the fact that the toolbar button is what summons the speed panel). That item had been proposed
-three cycles running. With it gone, nothing stands between these five extensions and someone else
-installing them, which was the biggest real gap in this repo.
+`openInNewTab` at `content.js:60-63` returns `Boolean(window.open(url, "_blank", "noopener,noreferrer"))`.
+**`window.open` returns `null` whenever the feature string contains `noopener`** — that's specified
+behaviour, not a quirk ("if noopener is true, then return null" in the WHATWG `window.open` steps),
+and every major engine has done it since the feature shipped. So `opened` at `:73` is `false` on the
+*success* path too, the guard at `:74` returns, and `preventDefault()` / `stopImmediatePropagation()`
+/ `stopPropagation()` at `:76-78` never execute.
 
-**The one live bug is still the Chrome waitlist badge.** Proposed last cycle, not taken, and it
-got more interesting on a second read. `Waitlist_Display_Chrome/content.js:130-137` hides the
-badge by removing a class that controls only `opacity` and `transform` — the **inline**
-`display = "flex"` set at `:117` is never reverted, and the base CSS at `:29-48` sets no
-`pointer-events`. So once your queue clears you're left with an invisible, `position: fixed`,
-`z-index: 99999` box in the bottom-right corner of `mindvideo.ai` that still hit-tests and
-silently eats clicks.
+Those three lines were the point. The listener is capture-phase on `document` (`:65-80`), so it runs
+before the element's own handler — with the cancel dead, Ctrl+clicking an SPA button fires the
+extension's `window.open` *and* the site's own `onclick="location.href=..."`. New tab opens, current
+tab navigates away. And because `extractNavigationUrl` deliberately returns `null` for real anchors
+(`:39-43`), this hits exactly the button/SPA case the extension was written for — which is why it
+has always read as "sort of works" rather than "broken."
 
-The part I'd missed before is that this has a *second* symptom from the same cause. The cheap
-guard at `:72` (`document.body.innerText.includes("wait:")`) exists to skip the DOM walk at
-`:75`. The badge's own text node `" Est. Wait: "` (built at `:20`) is in `document.body` — while
-the badge is `display: none` it's excluded from `innerText`, but the moment `:117` flips it to
-`flex` it counts, and since the hide path never flips it back, the guard never short-circuits
-again. Every debounced mutation batch runs the full `querySelectorAll("span, div, p, li")` walk
-forever. Uncommenting the `display = "none"` timeout fixes both. Two lines.
+Honest caveat: I could not confirm this in a live browser. I wrote a `window.open` probe page and
+tried to run it under headless Windows Chrome, but the Chrome invocation needed an interactive
+permission approval that this cron run couldn't give. So the code path and the spec are confirmed;
+the live observation isn't. The todo says so and includes the one-line devtools check
+(`window.open('about:blank','_blank','noopener') === null`) that closes it in five seconds. The fix
+is ~15 minutes either way.
 
-**`goku.sx` failed for the fifth consecutive review** — 12 s, `http_code 000`, zero bytes,
-stalling mid-TLS-handshake. That's 09-15, 09-27, 10-10, 10-26 and today. Previous cycles framed
-this as a fork for the owner to settle; five data points is enough that I'm now recommending the
-deletion outright. What makes it worth acting on is the bug it's blocking:
-`Auto_Scroll_shorts/content.js:284` polls `tryClickNextOverlayButton` every 1300 ms with **no
-playback-position check at all** (read `:194-212` — it guards only `enabled`,
-`isGokuSeriesPage()` and `debounceReady()`), and the 1200 ms debounce at `:6` is shorter than the
-1300 ms poll, so it can never gate. On any series page with a visible "Next Episode" control this
-walks the entire series in seconds, actively undermining the correct `ended`/near-end listeners
-at `:225-231`.
+## What's proposed
 
-**I tried and failed to verify `WAIT_REGEX`, which is worth flagging as a finding in itself.**
-Both waitlist copies hinge on `/Est\.\s*wait:\s*(\d+)\s*(?:person|people)/i`. `mindvideo.ai`
-answered 200 on both `/` and `/text-to-video/` today, but the served HTML (193 KB) contains no
-"wait", "queue", "people ahead" or "person ahead" string anywhere — the queue UI is
-client-rendered behind auth. So the exact format `Est. wait: N person` has never been confirmed
-against the live DOM by anyone, and the regex needs the period *and* the colon to match. The
-entire function of two extensions rests on an unverified string that only the owner can check.
+1. **[BUG]** the `Ctrl_Click_New_Tab` cancel path above — the only thing between this repo and done.
+2. **[DESIGN] Delete the Goku half.** Sixth consecutive unreachable review (09-15, 09-27, 10-10,
+   10-26, 11-09, 11-30). Previous cycles framed this as a fork, then as a recommendation; it hasn't
+   been decided in five sittings, so I've stopped treating it as an open question. It also shelters
+   a genuine foot-gun: `Auto_Scroll_shorts/content.js:284` polls `tryClickNextOverlayButton` every
+   1300 ms with no playback-position check at all, against a 1200 ms debounce that therefore can
+   never fire. On a reachable series page it would walk the whole thing in seconds.
+3. **[IMPROVEMENT] Make the speed controller follow the video.** It restores `yts-saved-speed` once
+   per injection (`:344-358`) and YouTube navigates by History API, so the panel watches your 2x get
+   reset and updates itself to display `1.00`. New detail this pass: the `*://*.youtube.com/*`
+   wildcard at `manifest.json:17` also covers `music.` and `studio.youtube.com`, so the glass panel
+   floats over YouTube Studio.
+4. **[IMPROVEMENT] Finish the waitlist convergence.** The Firefox copy still clobbers the SPA's own
+   title (`:29-35` restores unconditionally where Chrome guards with `lastTitle`). Also new: the
+   "quick check before expensive DOM traversal" comment on both copies is backwards — `innerText`
+   is layout-aware and forces a reflow, while the `querySelectorAll` walk it guards doesn't. Fixing
+   it means moving the badge off `document.body` so `textContent` can't see the badge's own
+   "Est. Wait:" text and reintroduce the bug `0f3f633` just closed.
+5. **[QUICK WIN ~15min]** `Auto_Scroll_shorts/manifest.json` is the only one of five with no
+   `description` (blank line in `chrome://extensions`), and `Waitlist_Display_Chrome` ships a
+   two-comment-line service worker that `manifest.json:17-19` registers for nothing.
 
-## What I'm proposing
+## Read
 
-1. **[QUICK WIN ~15min]** The badge click-trap — two lines, kills both symptoms. While you're in
-   there and sitting in a real queue, paste the actual node text into a comment above
-   `WAIT_REGEX`.
-2. **[DESIGN]** Delete the Goku half (~165 lines plus the manifest match and config block). The
-   one-line fallback if it actually loads for you: delete just the `:284` call.
-3. **[IMPROVEMENT]** Make the speed controller follow the video — it applies the saved speed once
-   per injection (`:344-358`) and YouTube navigates by History API, so the panel updates itself
-   to display `1.00` rather than preventing the reset. Plus gate `createUI` on a `<video>`
-   existing, so it stops floating over the homepage and search.
-4. **[IMPROVEMENT]** Finish converging the waitlist pair — the Firefox copy still clobbers the
-   SPA's own tab titles (no `lastTitle` guard), Chrome still ships a dead service worker, the
-   manifests disagree on scope, and the Gecko id is a placeholder.
-5. **[CHORE]** Five small confirmed wrongnesses in one pass, including the slider that lies above
-   4x and a `hostname.endsWith("youtube.com")` that also accepts `notyoutube.com`.
+The no-toolchain choice keeps paying off — six review cycles, zero dependency rot, all seven files
+still parse, no maintenance tax. But I'd retract the implicit verdict of the last five reviews that
+this is "five extensions that each work." Four work. The fifth opens your tab and then throws away
+the page you were on. Fix task 1 and this is a finished personal toolkit; the rest is polish and one
+long-overdue deletion.
 
-## Honest read
-
-This repo is in good shape and is being genuinely worked, not just re-reviewed — two of the last
-two cycles' tasks actually landed (`8cf9e9f`, `8f538dd`). There's no rot to fight: no
-dependencies, no build, no bundler, so nothing expires except the sites these scripts target.
-That's exactly why the remaining backlog is all logic and config.
-
-The single thing that would make this *finished* is removing the Goku half. It's the only part of
-the codebase that can't be verified, can't be tested, and carries a known destructive bug — and
-it's the only item that keeps regenerating in this file every cycle. Deleting it leaves a clean
-~140-line Shorts auto-advancer and takes this repo to five extensions that all work and are all
-documented. Everything else on the list is polish.
+Also worth noting, not scheduled: nothing in the repo listens for `chrome.storage.onChanged`
+(grepped), so `Ctrl+Shift+Y` only disables auto-advance in the tab you pressed it in — every other
+open Shorts tab keeps going. That one surprised me.
